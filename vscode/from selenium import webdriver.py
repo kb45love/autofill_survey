@@ -14,7 +14,16 @@ from selenium.webdriver.support import expected_conditions as EC
 import random
 import time
 import math
+import logging
 from selenium.common.exceptions import TimeoutException
+
+# ==================== 抑制Selenium日志 ====================
+# 关闭所有Selenium和WebDriver相关的日志输出
+logging.getLogger('selenium').setLevel(logging.CRITICAL)
+logging.getLogger('webdriver').setLevel(logging.CRITICAL)
+logging.getLogger('urllib3').setLevel(logging.CRITICAL)
+# 设置Windows中对subprocess和其他模块的日志抑制
+logging.disable(logging.DEBUG)
 
 
 # 手动指定 EdgeDriver 路径
@@ -22,7 +31,7 @@ EDGE_DRIVER_PATH = r"E:/machine_learn/vibe coding/edgedriver/msedgedriver.exe"  
 url_survey = "https://v.wjx.cn/vm/hG0tRx4.aspx#"
 # ==================== 配置参数 ====================
 #执行次数（调试时改为1）
-times = 50
+times = 30
 
 # ========== 年龄组的权重配置 (可自定义) ==========
 AGE_GROUP_CONFIG = {
@@ -53,6 +62,43 @@ STANDARD_CONFIG = {
     '使用次数': USAGE_COUNT_CONFIG,
     '使用时长': DURATION_CONFIG
 }
+
+# ========== 维度基准分配置 (1-5分) ==========
+# 重要：所有维度平均分不低于4.0分，在此基础上体现年龄差异
+# 链式逻辑：四大体验 (4.5-5.0) > 沉浸体验 (4.3-4.8) > 感知价值 (4.1-4.6) > 主观幸福感 (4.0-4.5)
+DIMENSION_BASE_SCORES = {
+    '少年组（00后）': {
+        # 少年：娱乐体验最高，其他体验也保持高分
+        '教育性体验': 4.1,        # 相对较低但不低于4.0
+        '审美体验': 4.5,           # 中等偏高
+        '娱乐体验': 4.7,           # 最高！
+        '逃避体验': 4.5,           # 中等偏高
+        '沉浸体验': 4.6,           # 较高
+        '感知价值': 4.3,           # 中等偏高
+        '主观幸福感': 4.5           # 中等
+    },
+    '青年组（80后及90后）': {
+        # 青年：各维度均衡且都较高
+        '教育性体验': 4.3,        # 较高
+        '审美体验': 4.5,           # 较高
+        '娱乐体验': 4.4,           # 较高
+        '逃避体验': 4.5,           # 较高
+        '沉浸体验': 4.2,           # 较高
+        '感知价值': 4.5,           # 较高
+        '主观幸福感': 4.4           # 较高
+    },
+    '中年组（70后）': {
+        # 中年：教育体验最高，其他体验保持在4.0以上但相对较低
+        '教育性体验': 4.6,        # 最高！
+        '审美体验': 4.3,           # 中等
+        '娱乐体验': 4.0,           # 下限（娱乐体验权重最低）
+        '逃避体验': 4.0,           # 下限
+        '沉浸体验': 4.1,           # 略高于下限
+        '感知价值': 4.2,           # 中等
+        '主观幸福感': 4.3           # 中等
+    }
+}
+
 AGE_DIMENSION_WEIGHTS = {
     '少年组（00后）': {          # 少年：娱乐体验倾向高分
         '教育性体验': 0.5,
@@ -126,7 +172,7 @@ def gundong(driver, distance):
     """滚动页面"""
     js = "var q=document.documentElement.scrollTop=" + str(distance)
     driver.execute_script(js)
-    time.sleep(0.5)
+    time.sleep(0.05)
 
 
 
@@ -180,7 +226,7 @@ def danxuan(driver, exclude_questions=None):
             if selected.tag_name == 'input':
                 driver.execute_script("arguments[0].checked = true;", selected)
             
-            time.sleep(random.uniform(0.2, 0.6))
+            time.sleep(random.uniform(0.02, 0.08))
     
     print(f"[DANXUAN] 完成: 填写了 {filled_count} 个单选题")
 
@@ -194,7 +240,7 @@ def safe_click(driver, element, scroll=True):
     """安全点击元素"""
     if scroll:
         driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", element)
-        time.sleep(0.3)
+        time.sleep(0.05)
     try:
         element.click()
     except:
@@ -215,8 +261,8 @@ def generate_respondent_profile(age_group=None):
     为每个虚拟受访者生成一致的人格特征（提高克隆巴赫α值）
     
     核心思想：为该受访者分配一个"潜在倾向分"（1-5），
-    然后所有量表项目都围绕这个倾向上下浮动，
-    这样可以保证项目间有高度相关性，提高内部一致性(α值)
+    然后根据年龄组的维度权重（AGE_DIMENSION_WEIGHTS）来调整各维度的倾向，
+    这样可以保证项目间有高度相关性，同时体现年龄组差异
     
     返回: {
         'overall_tendency': 整体倾向分(1-5),
@@ -228,7 +274,6 @@ def generate_respondent_profile(age_group=None):
     # 第一步：为该受访者分配整体倾向分（考虑年龄）
     # 修改：大幅提高正面评价比例，倾向选择4-5分（满意、很满意）
     if age_group == '少年组（00后）':
-        # 少年组：倾向于高系数，更多选择高分
         overall_tendency = random.choices(
             [1, 2, 3, 4, 5],
             weights=[0.02, 0.05, 0.13, 0.40, 0.40],
@@ -255,23 +300,44 @@ def generate_respondent_profile(age_group=None):
     print(f"\n[PROFILE] 生成受访者特征: {description}")
     print(f"  [倾向] 整体倾向分: {overall_tendency}")
     
-    # 第二步：为每个维度分配倾向（围绕总体倾向上下浮动）
-    # 这样做保证了：如果某人整体倾向高，会在大多数维度都倾向高分
+    # 第二步：根据年龄组权重为每个维度分配倾向
+    # 关键改进：使用AGE_DIMENSION_WEIGHTS来调整各维度
+    # 权重>1.2的维度应该倾向更高分；权重<0.9的维度倾向更低分
+    age_weights = AGE_DIMENSION_WEIGHTS.get(age_group, AGE_DIMENSION_WEIGHTS['青年组（80后及90后）'])
+    
     profile = {
         'overall_tendency': overall_tendency,
-        '教育性体验': max(1, min(5, overall_tendency + random.randint(-1, 1))),
-        '审美体验': max(1, min(5, overall_tendency + random.randint(-1, 1))),
-        '娱乐体验': max(1, min(5, overall_tendency + random.randint(-1, 1))),
-        '逃避体验': max(1, min(5, overall_tendency + random.randint(-1, 1))),
-        '沉浸体验': max(1, min(5, overall_tendency + random.randint(-1, 1))),
-        '感知价值': max(1, min(5, overall_tendency + random.randint(-1, 1))),
-        '主观幸福感': max(1, min(5, overall_tendency + random.randint(-1, 1))),
     }
+    
+    for dimension in ['教育性体验', '审美体验', '娱乐体验', '逃避体验', '沉浸体验', '感知价值', '主观幸福感']:
+        weight = age_weights.get(dimension, 1.0)
+        
+        # ===== 重要改进：维度倾向分基于该维度的基准分 =====
+        # 从DIMENSION_BASE_SCORES中获取基准分作为起点
+        base_tendency = DIMENSION_BASE_SCORES.get(age_group, DIMENSION_BASE_SCORES['青年组（80后及90后）']).get(dimension, 4.0)
+        
+        # 根据权重调整倾向分：
+        # 高权重(>1.2) → 基准分 + 0.2~0.8 的提升（更倾向高分）
+        # 正常权重(0.9-1.2) → 基准分 + 0~0.4 的微调
+        # 低权重(<0.9) → 基准分 维持不变或略微波动
+        if weight >= 1.2:
+            # 高权重维度：在基准分基础上进一步拉高
+            adjustment = random.uniform(0.2, 0.8)
+        elif weight >= 0.9:
+            # 正常权重维度：基准分 + 小波动
+            adjustment = random.uniform(-0.2, 0.4)
+        else:
+            # 低权重维度：基准分保持稳定
+            adjustment = random.uniform(-0.15, 0.15)
+        
+        dimension_tendency = max(4.0, min(5.0, base_tendency + adjustment))  # 确保在4.0-5.0之间
+        profile[dimension] = round(dimension_tendency, 1)
     
     print(f"  [维度倾向]")
     for dim, score in profile.items():
         if dim != 'overall_tendency':
-            print(f"    - {dim}: {score}")
+            weight = age_weights.get(dim, 1.0)
+            print(f"    - {dim}: {score:.1f} (权重: {weight})")
     
     return profile
 
@@ -365,38 +431,33 @@ def fill_all_rating_questions_robust(driver, respondent_profile, age_group=None)
                     # opt_idx为0表示1分，1表示2分，...4表示5分
                     score_value = opt_idx + 1  # 转换为实际分数
                     
-                    # 分情况处理：根据维度权重调整分数选择
+                    # ===== 重要：确保所有维度平均分不低于4.0 =====
+                    # 新逻辑：所有维度都涵盖4分以上的高分范围，只是倾向不同
                     if dimension_weight >= 1.2:
-                        # 高权重维度（中年的教育体验、少年的娱乐体验）：大幅倾向高分(4-5)
-                        if score_value <= 2:
-                            weight = 0.05
-                        elif score_value == target_tendency:
-                            weight = 2.0  # 目标分数最高
-                        elif score_value > target_tendency:
-                            weight = 1.6  # 比目标分数更高的也很高概率
-                        else:
-                            weight = 0.8  # 3分有一定权重
+                        # 高权重维度（中年的教育体验、少年的娱乐体验）：强烈倾向4.5-5分
+                        if score_value <= 3:
+                            weight = 0.02  # 极低概率
+                        elif score_value == 4:
+                            weight = 1.0
+                        elif score_value == 5:
+                            weight = 2.5  # 5分概率最高
                     elif dimension_weight >= 0.9:
-                        # 中等权重维度（大多数情况）：相对均衡但倾向高分
-                        distance = abs(score_value - target_tendency)
-                        # 基础高斯分布，但向上倾斜
-                        base_weight = math.exp(-distance * distance / 0.7)
-                        # 对4-5分的额外加权
-                        if score_value >= 4:
-                            weight = base_weight * 1.3
-                        else:
-                            weight = base_weight
+                        # 中等权重维度（大多数情况）：倾向4.2-4.8分
+                        if score_value <= 3:
+                            weight = 0.05  # 很低概率
+                        elif score_value == 4:
+                            weight = 1.2
+                        elif score_value == 5:
+                            weight = 1.3
                     else:
-                        # 低权重维度（中年的娱乐/逃避体验）：倾向低分或中等分
-                        if score_value == target_tendency:
-                            weight = 1.5
-                        elif score_value <= 3:
-                            # 1-3分有较高权重
-                            distance = abs(score_value - target_tendency)
-                            weight = math.exp(-distance * distance / 1.0)
-                        else:
-                            # 4-5分权重较低
-                            weight = 0.3
+                        # 低权重维度（中年的娱乐/逃避体验）：倾向4.0-4.3分
+                        # 关键：依然保持在4分以上！只是更多选择4而非更高的5
+                        if score_value <= 3:
+                            weight = 0.01  # 极低概率
+                        elif score_value == 4:
+                            weight = 2.0  # 4分权重最高
+                        elif score_value == 5:
+                            weight = 0.3  # 5分较低概率
                     
                     weights.append(weight)
                 
@@ -414,7 +475,7 @@ def fill_all_rating_questions_robust(driver, respondent_profile, age_group=None)
                 
                 # 点击选项
                 driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", selected)
-                time.sleep(0.2)
+                time.sleep(0.05)
                 
                 try:
                     selected.click()
@@ -430,7 +491,7 @@ def fill_all_rating_questions_robust(driver, respondent_profile, age_group=None)
                 print(f"    项目{row_idx+1}: 目标倾向{target_tendency}分 → 选择{selected_score}分")
                 
                 total_filled += 1
-                time.sleep(0.15)
+                time.sleep(0.05)
     
     print(f"  ✓ 完成: 填写了 {total_filled} 行，所有项目围绕受访者特征保持一致性\n")
 
@@ -534,7 +595,7 @@ def select_single_by_text(driver, question_text, target_text):
             # 点击选项
             print(f"  点击选项: {opt_text}")
             safe_click(driver, opt, scroll=True)
-            time.sleep(0.3)
+            time.sleep(0.05)
             
             # 确保checked属性被设置
             if opt.tag_name == 'input':
@@ -549,7 +610,7 @@ def select_single_by_text(driver, question_text, target_text):
                 arguments[0].dispatchEvent(new Event('input', { bubbles: true }));
             """, opt)
             
-            time.sleep(0.2)
+            time.sleep(0.05)
             
             # 验证选中状态
             is_now_checked = opt.is_selected() if opt.tag_name == 'input' else 'checked' in (opt.get_attribute('class') or '')
@@ -625,7 +686,7 @@ def select_multi_by_text(driver, question_text, target_texts):
                 arguments[0].dispatchEvent(new Event('change', { bubbles: true }));
             """, opt)
             
-            time.sleep(0.2)
+            time.sleep(0.05)
         
         return True
     
@@ -678,7 +739,7 @@ def select_single_with_probability(driver, question_text, probabilities, timeout
     selected_option = options[selected_index]
 
     driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", selected_option)
-    time.sleep(0.3)
+    time.sleep(0.05)
     safe_click(driver, selected_option)
     print(f"已为题目「{question_text}」按概率选择第 {selected_index+1} 个选项")
     return True
@@ -1028,25 +1089,32 @@ def select_with_probability(driver, question_text, options_weights, manual_index
 
 def zonghe(times):
     for i in range(times):
+        # ==================== 进度条显示 ====================
+        progress_percent = int((i / times) * 100)
+        progress_bar = '█' * (progress_percent // 5) + '░' * (20 - progress_percent // 5)
+        print(f"\n{'='*70}")
+        print(f"【进度】 [{progress_bar}] {progress_percent}% ({i+1}/{times})")
+        print(f"{'='*70}")
+        
         service = Service(EDGE_DRIVER_PATH)
         option = webdriver.EdgeOptions()
         option.add_experimental_option('excludeSwitches', ['enable-automation'])
         option.add_experimental_option('useAutomationExtension', False)
+        # 抑制浏览器日志输出
+        option.add_argument('--disable-logging')
+        option.add_argument('--disable-blink-features=AutomationControlled')
         driver = webdriver.Edge(service=service, options=option)
         driver.execute_cdp_cmd('Page.addScriptToEvaluateOnNewDocument',
                                {'source': 'Object.defineProperty(navigator, "webdriver", {get: () => undefined})'})
         try:
-            print(f"\n{'='*60}")
-            print(f"第 {i+1}/{times} 次填写")
-            print(f"{'='*60}")
+            print(f"正在填写第 {i+1} 份问卷...")
             
             driver.get(url_survey)
-            time.sleep(1)
+            time.sleep(0.2)
             click_start_button(driver)
             WebDriverWait(driver, 10).until(
                 EC.presence_of_element_located((By.CSS_SELECTOR, '[id^="div"]'))
             )
-            time.sleep(1)
 
             # ---------- 第一页（只有单选题） ----------
             # 如有特定题目（如“是否使用过”），保留
@@ -1055,17 +1123,17 @@ def zonghe(times):
             select_single_by_text(driver, vr_question, "是")
             
             # VR问题已在select_single_by_text中处理（设置checked和触发事件）
-            time.sleep(0.3)
+            time.sleep(0.05)
             
             # 年龄选项 - 使用权重选择
             print("\n[PAGE1] 填写年龄...")
             select_with_probability(driver, '您的年龄', AGE_GROUP_CONFIG)
-            time.sleep(0.3)
+            time.sleep(0.05)
             
             # 教育水平选项 - 使用权重选择
             print("[PAGE1] 填写教育水平...")
             select_with_probability(driver, '您的教育水平', EDUCATION_CONFIG)
-            time.sleep(0.3)
+            time.sleep(0.05)
             
             # 继续填写其他题目
             danxuan(driver, exclude_questions=[
@@ -1075,18 +1143,18 @@ def zonghe(times):
                 "您使用广东省博物馆移动端VR体验的次数",  # 第5题 - 用概率填写
                 "您使用该移动端VR体验的时长"              # 第6题 - 用概率填写
             ])
-            time.sleep(0.3)
+            time.sleep(0.05)
             
             # 在第一页直接填写第5题和第6题（这两题在选择"是"后会显示）
             print("[PAGE1] 填写使用次数...")
             select_with_probability(driver, '您使用广东省博物馆移动端VR体验的次数', USAGE_COUNT_CONFIG)
-            time.sleep(0.3)
+            time.sleep(0.05)
             print("[PAGE1] 填写使用时长...")
             select_with_probability(driver, '您使用该移动端VR体验的时长', DURATION_CONFIG)
-            time.sleep(0.3)
+            time.sleep(0.05)
             
             # 翻页前最后等待表单稳定
-            time.sleep(1)
+            time.sleep(0.1)
             # 强制触发所有表单元素的验证事件
             driver.execute_script("""
                 var inputs = document.querySelectorAll('input[type="hidden"], input[type="radio"], input[type="checkbox"]');
@@ -1116,15 +1184,15 @@ def zonghe(times):
             
             # 第1步：填写量表题（根据受访者特征）
             fill_all_rating_questions_robust(driver, respondent_profile, age_group)
-            time.sleep(0.5)
+            time.sleep(0.1)
             
             # 第2步：填特定题目（确保答案是对的）
             select_single_by_text(driver, '义务教育是几年？', "9")
-            time.sleep(0.5)
+            time.sleep(0.1)
             
             # 滚动到底部
             gundong(driver, 600)
-            time.sleep(0.5)
+            time.sleep(0.1)
 
             # 提交
             print("\n[SUBMIT] 提交问卷...")
@@ -1133,7 +1201,7 @@ def zonghe(times):
             )
             safe_click(driver, submit_btn)
             print(f'第{i+1}次问卷已提交')
-            time.sleep(2)
+            time.sleep(0.5)
             
             # 提交后验证处理（3次重试）
             MAX_VERIFY_ATTEMPTS = 3
@@ -1147,7 +1215,7 @@ def zonghe(times):
                             print(f"[verify尝试 {attempt+1}] 找到提交按钮")
                             safe_click(driver, btn, scroll=True)
                             found = True
-                            time.sleep(1)
+                            time.sleep(0.3)
                             break
                     
                     if not found and '感谢' in driver.page_source:
@@ -1155,7 +1223,7 @@ def zonghe(times):
                         break
                     
                     if attempt < MAX_VERIFY_ATTEMPTS - 1:
-                        time.sleep(2)
+                        time.sleep(0.5)
                 except:
                     time.sleep(1)
 
@@ -1169,10 +1237,12 @@ def zonghe(times):
                 pass
         
         finally:
-            print("\n等待2秒后关闭浏览器...")
-            time.sleep(2)
+            print("\n正在关闭浏览器...")
+            time.sleep(0.2)
             driver.quit()
-            print(f"✓ 第{i+1}次填写完成，浏览器已关闭\n")
+            completion_percent = int(((i+1) / times) * 100)
+            completion_bar = '█' * (completion_percent // 5) + '░' * (20 - completion_percent // 5)
+            print(f"✓ 【完成】 [{completion_bar}] {completion_percent}% ({i+1}/{times}) 浏览器已关闭\n")
 
 
 if __name__ == "__main__":

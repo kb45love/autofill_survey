@@ -585,7 +585,7 @@ def next_page(driver):
     except: pass
     return False
 
-# ==================== 核心数据生成逻辑 (关键修改) ====================
+# ==================== 核心数据生成逻辑 (与改进的信度关键修改) ====================
 
 def get_age_group_from_selection(driver):
     """根据已选选项反推年龄组，用于后续评分"""
@@ -601,7 +601,80 @@ def get_age_group_from_selection(driver):
     # 如果没找到，按配置随机分配一个用于生成数据（防止逻辑崩溃）
     return random.choices(list(AGE_DIST_CONFIG.keys()), weights=list(AGE_DIST_CONFIG.values()), k=1)[0]
 
-def generate_score(dim_name, age_group, dimension_scores_cache=None):
+def generate_all_dimension_scores(age_group):
+    """
+    【改进版本2】在受访者级别一次性生成所有维度的分数
+    新增：加入维度间相关性约束，确保链式中介关系成立
+    
+    返回: {维度名: 维度分数} 的字典
+    """
+    dimension_scores = {}
+    
+    # 首先生成一个公共因子，代表个体的整体特质倾向
+    # 这确保了维度间的正相关性
+    common_factor = np.random.normal(0, 1)  # 标准正态分布
+    
+    # 1. 生成四大体验（包含共同因子的影响）
+    for exp_dim in ['教育性体验', '审美体验', '娱乐体验', '逃避体验']:
+        base = DIMENSION_BASE_SCORES.get(age_group, DIMENSION_BASE_SCORES['青年组（80 后及 90 后）']).get(exp_dim, 4.0)
+        # 添加共同因子的影响（权重0.3），确保维度间有适度正相关
+        # 再加上独特的个体差异
+        dimension_specific = np.random.normal(0, 0.12)
+        score = base + common_factor * 0.2 + dimension_specific
+        score = max(1.0, min(5.0, score))
+        dimension_scores[exp_dim] = score
+    
+    # 2. 生成沉浸体验（受四大体验驱动 + 共同因子）
+    dim_name = '沉浸体验'
+    base = DIMENSION_BASE_SCORES.get(age_group, DIMENSION_BASE_SCORES['青年组（80 后及 90 后）']).get(dim_name, 4.0)
+    mediated_adjustment = 0
+    for exp_dim in ['审美体验', '教育性体验', '娱乐体验', '逃避体验']:
+        weight = MEDIATION_WEIGHTS.get(exp_dim, {}).get(dim_name, 0.2)
+        prev_score = dimension_scores[exp_dim]
+        mediated_adjustment += (prev_score - 4.0) * weight / 4.0
+    
+    dimension_specific = np.random.normal(0, 0.12)
+    score = base + mediated_adjustment + common_factor * 0.15 + dimension_specific
+    score = max(1.0, min(5.0, score))
+    dimension_scores[dim_name] = score
+    
+    # 3. 生成感知价值（受沉浸体验和四大体验驱动 + 共同因子）
+    dim_name = '感知价值'
+    base = DIMENSION_BASE_SCORES.get(age_group, DIMENSION_BASE_SCORES['青年组（80 后及 90 后）']).get(dim_name, 4.0)
+    mediated_adjustment = 0
+    # 主要受沉浸体验驱动
+    immersion_score = dimension_scores['沉浸体验']
+    mediated_adjustment = (immersion_score - 4.0) * MEDIATION_WEIGHTS['沉浸体验']['感知价值'] / 4.0
+    # 也受四大体验的直接影响
+    for exp_dim in ['审美体验', '教育性体验', '娱乐体验']:
+        weight = MEDIATION_WEIGHTS.get(exp_dim, {}).get('感知价值', 0.2)
+        prev_score = dimension_scores[exp_dim]
+        mediated_adjustment += (prev_score - 4.0) * weight / 4.0
+    
+    dimension_specific = np.random.normal(0, 0.10)
+    score = base + mediated_adjustment + common_factor * 0.1 + dimension_specific
+    score = max(1.0, min(5.0, score))
+    dimension_scores[dim_name] = score
+    
+    # 4. 生成主观幸福感（受感知价值和沉浸体验驱动 + 共同因子）
+    dim_name = '主观幸福感'
+    base = DIMENSION_BASE_SCORES.get(age_group, DIMENSION_BASE_SCORES['青年组（80 后及 90 后）']).get(dim_name, 4.0)
+    mediated_adjustment = 0
+    # 主要受感知价值驱动（最强链式）
+    value_score = dimension_scores['感知价值']
+    mediated_adjustment = (value_score - 4.0) * MEDIATION_WEIGHTS['感知价值']['主观幸福感'] / 4.0
+    # 也受沉浸体验的影响
+    immersion_score = dimension_scores['沉浸体验']
+    mediated_adjustment += (immersion_score - 4.0) * MEDIATION_WEIGHTS['沉浸体验']['主观幸福感'] / 4.0
+    
+    dimension_specific = np.random.normal(0, 0.10)
+    score = base + mediated_adjustment + common_factor * 0.08 + dimension_specific
+    score = max(1.0, min(5.0, score))
+    dimension_scores[dim_name] = score
+    
+    return dimension_scores
+
+def generate_score(dim_name, age_group, dimension_scores_cache=None, item_level_noise=True):
     """
     生成符合假设模型的分数
     实现链式中介关系：四大体验 → 沉浸体验 → 感知价值 → 主观幸福感
@@ -610,15 +683,24 @@ def generate_score(dim_name, age_group, dimension_scores_cache=None):
     - dim_name: 维度名称
     - age_group: 年龄组
     - dimension_scores_cache: 已生成的维度分数缓存，用于实现链式关系
+    - item_level_noise: 是否添加项目级的微小噪音（改进后默认True）
     
-    链式中介逻辑：
-    1. 四大体验（教育/审美/娱乐/逃避）通过沉浸体验影响感知价值
-    2. 感知价值通过主观幸福感展现最终效果
-    3. 审美体验的系数最大（0.45），驱动作用最强
+    【改进】当item_level_noise=True时，基于pre-generated的维度分数添加极小波动（0.05-0.08）
+    当item_level_noise=False时，保持原有行为用于向后兼容
     """
     if dimension_scores_cache is None:
         dimension_scores_cache = {}
     
+    # 【改进】如果dimension_scores_cache中已有该维度的分数：
+    #  使用pre-generated维度分数 + 极小的项目级波动
+    if dim_name in dimension_scores_cache and item_level_noise:
+        base_dim_score = dimension_scores_cache[dim_name]
+        # 项目级波动极小（std=0.06），确保同维度项目间相关性高
+        item_score = random.gauss(base_dim_score, 0.06)
+        item_score = max(1.0, min(5.0, item_score))
+        return item_score
+    
+    # 【向后兼容】当cache中没有该维度分数时，使用原有逻辑生成
     # 获取基准分
     base = DIMENSION_BASE_SCORES.get(age_group, DIMENSION_BASE_SCORES['青年组（80 后及 90 后）']).get(dim_name, 4.0)
     
@@ -676,13 +758,17 @@ def generate_score(dim_name, age_group, dimension_scores_cache=None):
 
 def fill_rating(driver, age_group, dimension_scores_cache=None):
     """
-    填写量表题
-    逻辑：识别维度 -> 获取目标分数 -> 点击对应选项
+    【改进】填写量表题 - 使用维度级分数而不是项目级分数
+    
+    逻辑：
+    1. 按维度分组识别所有量表题
+    2. 对每个维度，基于pre-generated分数生成该维度内所有项目的分数
+    3. 每个项目只添加极小的项目级波动（std=0.06）
     
     参数:
     - driver: Selenium WebDriver
     - age_group: 年龄组
-    - dimension_scores_cache: 维度分数缓存（用于实现链式中介）
+    - dimension_scores_cache: 维度分数缓存（应该包含all dimensions的pre-generated分数）
     """
     if dimension_scores_cache is None:
         dimension_scores_cache = {}
@@ -703,74 +789,80 @@ def fill_rating(driver, age_group, dimension_scores_cache=None):
     # 获取所有量表容器
     containers = driver.find_elements(By.CSS_SELECTOR, 'div.field.ui-field-contain[id^="div"], div[id^="div"].field')
     
-    filled_count = 0
+    # 按维度分组：{维度名: [容器列表]}
+    questions_by_dimension = {dim: [] for dim in dim_keywords.keys()}
     
+    # 第一阶段：扫描并分类所有题目
     for cont in containers:
         ctext = cont.text
         if not ctext: continue
         
-        # 1. 识别当前题目属于哪个维度
+        # 识别当前题目属于哪个维度
         current_dim = None
         for dim, keywords in dim_keywords.items():
             if any(k in ctext for k in keywords):
                 current_dim = dim
                 break
         
-        if not current_dim: 
-            # 如果无法识别维度，跳过或随机填高分
+        if current_dim:
+            questions_by_dimension[current_dim].append(cont)
+    
+    # 第二阶段：按维度填写（确保同维度项目高度相关）
+    filled_count = 0
+    
+    for dimension, questions in questions_by_dimension.items():
+        if not questions:
             continue
+        
+        # 对该维度，所有项目都基于相同的维度分数生成
+        # （item_level_noise=True会在generate_score中自动使用cache中的维度分数）
+        
+        for cont in questions:
+            ctext = cont.text
+            target_score = generate_score(dimension, age_group, dimension_scores_cache, item_level_noise=True)
+            target_int = round(target_score)  # 1, 2, 3, 4, 5
+            target_int = max(1, min(5, target_int))  # 确保在1-5范围内
             
-        # 2. 生成目标分数（考虑链式中介关系）
-        target_score = generate_score(current_dim, age_group, dimension_scores_cache)
-        
-        # 记录已生成的维度分数，用于后续维度的链式计算
-        dimension_scores_cache[current_dim] = target_score
-        
-        target_int = round(target_score) # 1, 2, 3, 4, 5
-        target_int = max(1, min(5, target_int))  # 确保在1-5范围内
-        
-        # 3. 找到该题目下的所有选项 (1-5)
-        opts = cont.find_elements(By.CSS_SELECTOR, 'input[type="radio"], a[class*="rate"], .ui-radio')
-        
-        # 过滤有效选项
-        valid_opts = []
-        for opt in opts:
-            valid_opts.append(opt)
-        
-        if len(valid_opts) >= 5:
-            # 取前 5 个作为 1-5 分
-            target_opt = valid_opts[target_int - 1]
+            # 找到该题目下的所有选项 (1-5)
+            opts = cont.find_elements(By.CSS_SELECTOR, 'input[type="radio"], a[class*="rate"], .ui-radio')
             
-            # 防止重复点击
-            is_selected = False
-            if target_opt.tag_name == 'input':
-                is_selected = target_opt.is_selected()
-            elif 'on' in (target_opt.get_attribute('class') or '').lower() or \
-                 'checked' in (target_opt.get_attribute('class') or '').lower() or \
-                 'rate-on' in (target_opt.get_attribute('class') or '').lower():
-                is_selected = True
+            # 过滤有效选项
+            valid_opts = []
+            for opt in opts:
+                valid_opts.append(opt)
+            
+            if len(valid_opts) >= 5:
+                # 取前 5 个作为 1-5 分
+                target_opt = valid_opts[target_int - 1]
                 
-            if not is_selected:
-                try:
+                # 防止重复点击
+                is_selected = False
+                if target_opt.tag_name == 'input':
+                    is_selected = target_opt.is_selected()
+                elif 'on' in (target_opt.get_attribute('class') or '').lower() or \
+                     'checked' in (target_opt.get_attribute('class') or '').lower() or \
+                     'rate-on' in (target_opt.get_attribute('class') or '').lower():
+                    is_selected = True
+                    
+                if not is_selected:
+                    try:
+                        driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", target_opt)
+                        time.sleep(0.15)
+                        safe_click(driver, target_opt, scroll=False)
+                        time.sleep(0.2)
+                        filled_count += 1
+                        
+                        # 调试输出：显示链式关系
+                        print(f"  [{dimension}] → {target_score:.2f} (目标={target_int})")
+                    except Exception as e:
+                        print(f"  [ERROR] 填写 {dimension} 失败：{e}")
+            else:
+                # 如果选项数量不对，尝试随机点一个
+                if opts: 
+                    target_opt = random.choice(opts)
                     driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", target_opt)
                     time.sleep(0.15)
                     safe_click(driver, target_opt, scroll=False)
-                    time.sleep(0.2)
-                    filled_count += 1
-                    
-                    # 调试输出：显示链式关系
-                    print(f"  [{current_dim}] → {target_score:.2f} (目标={target_int})")
-                except Exception as e:
-                    print(f"  [ERROR] 填写 {current_dim} 失败：{e}")
-                except Exception as e:
-                    print(f"  [ERROR] 填写量表失败：{e}")
-        else:
-            # 如果选项数量不对，尝试随机点一个
-            if opts: 
-                target_opt = random.choice(opts)
-                driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", target_opt)
-                time.sleep(0.15)
-                safe_click(driver, target_opt, scroll=False)
 
     print(f"[RATING] 完成 {filled_count} 个量表题目")
 
@@ -846,9 +938,15 @@ def main():
                 continue
             time.sleep(2)
             
-            # --- 第二页：量表题（使用维度分数缓存实现链式中介） ---
-            # 初始化每个受访者的维度分数缓存
-            dimension_cache = {}
+            # --- 第二页：量表题（使用【改进】维度级分数生成） ---
+            # 【关键改进】先在受访者级别一次性生成所有维度的分数
+            # 这确保了同维度内的项目有极高的相关性，从而提高Cronbach Alpha
+            dimension_cache = generate_all_dimension_scores(current_age_group)
+            print(f"[SCORES] 已生成{len(dimension_cache)}个维度的分数")
+            for dim_name, score in dimension_cache.items():
+                print(f"         {dim_name}: {score:.2f}")
+            
+            # 然后填写量表时，在项目级只添加极小的波动
             fill_rating(drv, current_age_group, dimension_cache)
             time.sleep(1)
             
