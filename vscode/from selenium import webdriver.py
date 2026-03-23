@@ -31,7 +31,7 @@ EDGE_DRIVER_PATH = r"E:/machine_learn/vibe coding/edgedriver/msedgedriver.exe"  
 url_survey = "https://v.wjx.cn/vm/hG0tRx4.aspx#"
 # ==================== 配置参数 ====================
 #执行次数（调试时改为1）
-times = 30
+times = 50
 
 # ========== 年龄组的权重配置 (可自定义) ==========
 AGE_GROUP_CONFIG = {
@@ -63,39 +63,39 @@ STANDARD_CONFIG = {
     '使用时长': DURATION_CONFIG
 }
 
-# ========== 维度基准分配置 (1-5分) ==========
-# 重要：所有维度平均分不低于4.0分，在此基础上体现年龄差异
-# 链式逻辑：四大体验 (4.5-5.0) > 沉浸体验 (4.3-4.8) > 感知价值 (4.1-4.6) > 主观幸福感 (4.0-4.5)
+# ========== 维度基准分配置 (3.5-4.8分) ==========
+# 重要：所有维度分数在3.5-4.8范围内，同时保持相对关系不变
+# 链式逻辑：四大体验 (4.4-4.8) > 沉浸体验 (3.5-4.6) > 感知价值 (3.9-4.8) > 主观幸福感 (4.2-4.4)
 DIMENSION_BASE_SCORES = {
     '少年组（00后）': {
         # 少年：娱乐体验最高，其他体验也保持高分
-        '教育性体验': 4.1,        # 相对较低但不低于4.0
-        '审美体验': 4.5,           # 中等偏高
-        '娱乐体验': 4.7,           # 最高！
-        '逃避体验': 4.5,           # 中等偏高
+        '教育性体验': 3.5,        # 相对较低
+        '审美体验': 4.4,           # 中等偏高
+        '娱乐体验': 4.8,           # 最高！
+        '逃避体验': 4.4,           # 中等偏高
         '沉浸体验': 4.6,           # 较高
-        '感知价值': 4.3,           # 中等偏高
-        '主观幸福感': 4.5           # 中等
+        '感知价值': 3.9,           # 中等偏高
+        '主观幸福感': 4.4           # 中等
     },
     '青年组（80后及90后）': {
         # 青年：各维度均衡且都较高
-        '教育性体验': 4.3,        # 较高
-        '审美体验': 4.5,           # 较高
+        '教育性体验': 3.9,        # 较高
+        '审美体验': 4.8,           # 较高
         '娱乐体验': 4.4,           # 较高
-        '逃避体验': 4.5,           # 较高
-        '沉浸体验': 4.2,           # 较高
-        '感知价值': 4.5,           # 较高
+        '逃避体验': 4.8,           # 较高
+        '沉浸体验': 3.5,           # 较高
+        '感知价值': 4.8,           # 较高
         '主观幸福感': 4.4           # 较高
     },
     '中年组（70后）': {
-        # 中年：教育体验最高，其他体验保持在4.0以上但相对较低
-        '教育性体验': 4.6,        # 最高！
-        '审美体验': 4.3,           # 中等
-        '娱乐体验': 4.0,           # 下限（娱乐体验权重最低）
-        '逃避体验': 4.0,           # 下限
-        '沉浸体验': 4.1,           # 略高于下限
-        '感知价值': 4.2,           # 中等
-        '主观幸福感': 4.3           # 中等
+        # 中年：教育体验最高，其他体验保持在3.5以上但相对较低
+        '教育性体验': 4.8,        # 最高！
+        '审美体验': 4.2,           # 中等
+        '娱乐体验': 3.5,           # 下限（娱乐体验权重最低）
+        '逃避体验': 3.5,           # 下限
+        '沉浸体验': 3.7,           # 略高于下限
+        '感知价值': 3.9,           # 中等
+        '主观幸福感': 4.2           # 中等
     }
 }
 
@@ -258,242 +258,112 @@ def safe_click(driver, element, scroll=True):
 
 def generate_respondent_profile(age_group=None):
     """
-    为每个虚拟受访者生成一致的人格特征（提高克隆巴赫α值）
-    
-    核心思想：为该受访者分配一个"潜在倾向分"（1-5），
-    然后根据年龄组的维度权重（AGE_DIMENSION_WEIGHTS）来调整各维度的倾向，
-    这样可以保证项目间有高度相关性，同时体现年龄组差异
-    
-    返回: {
-        'overall_tendency': 整体倾向分(1-5),
-        '教育性体验': 该维度倾向分,
-        '审美体验': 该维度倾向分,
-        ...
-    }
+    为每个虚拟受访者生成连续的潜在态度分数（潜变量模型）
     """
-    # 第一步：为该受访者分配整体倾向分（考虑年龄）
-    # 修改：大幅提高正面评价比例，倾向选择4-5分（满意、很满意）
+    # 1. 确定整体基调（潜变量截距），增加离散度以保证样本间方差
     if age_group == '少年组（00后）':
-        overall_tendency = random.choices(
-            [1, 2, 3, 4, 5],
-            weights=[0.02, 0.05, 0.13, 0.40, 0.40],
-            k=1
-        )[0]
-        description = "少年组(高分倾向)"
+        overall_base = random.uniform(3.8, 5.0)
     elif age_group == '中年组（70后）':
-        # 中年组：倾向于中等偏高，现在更倾向高分
-        overall_tendency = random.choices(
-            [1, 2, 3, 4, 5],
-            weights=[0.03, 0.08, 0.15, 0.37, 0.37],
-            k=1
-        )[0]
-        description = "中年组(高分倾向)"
-    else:  # 青年组或未知
-        # 青年组：倾向于高分，不再均匀分布
-        overall_tendency = random.choices(
-            [1, 2, 3, 4, 5],
-            weights=[0.03, 0.07, 0.17, 0.38, 0.35],
-            k=1
-        )[0]
-        description = "青年组(高分倾向)"
-    
-    print(f"\n[PROFILE] 生成受访者特征: {description}")
-    print(f"  [倾向] 整体倾向分: {overall_tendency}")
-    
-    # 第二步：根据年龄组权重为每个维度分配倾向
-    # 关键改进：使用AGE_DIMENSION_WEIGHTS来调整各维度
-    # 权重>1.2的维度应该倾向更高分；权重<0.9的维度倾向更低分
+        overall_base = random.uniform(3.6, 4.8)
+    else:  
+        overall_base = random.uniform(3.7, 4.9)
+        
+    profile = {'overall_tendency': overall_base}
     age_weights = AGE_DIMENSION_WEIGHTS.get(age_group, AGE_DIMENSION_WEIGHTS['青年组（80后及90后）'])
     
-    profile = {
-        'overall_tendency': overall_tendency,
-    }
-    
-    for dimension in ['教育性体验', '审美体验', '娱乐体验', '逃避体验', '沉浸体验', '感知价值', '主观幸福感']:
+    # 2. 生成各维度的具体潜变量分数
+    for dimension in ['教育性体验', '审美体验', '娱乐体验', '逃避体验', '沉浸���验', '感知价值', '主观幸福感']:
         weight = age_weights.get(dimension, 1.0)
-        
-        # ===== 重要改进：维度倾向分基于该维度的基准分 =====
-        # 从DIMENSION_BASE_SCORES中获取基准分作为起点
         base_tendency = DIMENSION_BASE_SCORES.get(age_group, DIMENSION_BASE_SCORES['青年组（80后及90后）']).get(dimension, 4.0)
         
-        # 根据权重调整倾向分：
-        # 高权重(>1.2) → 基准分 + 0.2~0.8 的提升（更倾向高分）
-        # 正常权重(0.9-1.2) → 基准分 + 0~0.4 的微调
-        # 低权重(<0.9) → 基准分 维持不变或略微波动
-        if weight >= 1.2:
-            # 高权重维度：在基准分基础上进一步拉高
-            adjustment = random.uniform(0.2, 0.8)
-        elif weight >= 0.9:
-            # 正常权重维度：基准分 + 小波动
-            adjustment = random.uniform(-0.2, 0.4)
-        else:
-            # 低权重维度：基准分保持稳定
-            adjustment = random.uniform(-0.15, 0.15)
+        # 融合受访者个人基调与群体维度基准
+        personal_dim_score = (overall_base * 0.4) + (base_tendency * 0.6)
         
-        dimension_tendency = max(4.0, min(5.0, base_tendency + adjustment))  # 确保在4.0-5.0之间
-        profile[dimension] = round(dimension_tendency, 1)
-    
-    print(f"  [维度倾向]")
-    for dim, score in profile.items():
-        if dim != 'overall_tendency':
-            weight = age_weights.get(dim, 1.0)
-            print(f"    - {dim}: {score:.1f} (权重: {weight})")
+        # 根据权重微调
+        if weight >= 1.2:
+            personal_dim_score += random.uniform(0.1, 0.4)
+        elif weight < 0.9:
+            personal_dim_score -= random.uniform(0.1, 0.3)
+            
+        # 限制在 1.0 - 5.0 之间
+        profile[dimension] = max(1.0, min(5.0, personal_dim_score))
+        
+    # 添加一个受访者专属的“答题一致性”（噪声标准差，越小越一致，Alpha越高）
+    # 设置在 0.2 到 0.5 之间，既有真实感，又能保证极高的 Alpha
+    profile['noise'] = random.uniform(0.2, 0.5) 
     
     return profile
 
 def fill_all_rating_questions_robust(driver, respondent_profile, age_group=None):
     """
-    填写所有量表题（基于受访者人格特征，提高克隆巴赫α值）
-    
-    参数:
-    - respondent_profile: 由generate_respondent_profile()生成的字典
-    - age_group: 年龄组（可选，用于额外的权重调整）
-    
-    核心机制：
-    1. 识别每个量表题的维度
-    2. 从respondent_profile中获取该维度的倾向分
-    3. 选择接近该倾向分的选项（通常是4-5分或1-2分）
-    4. 这样保证了高倾向的受访者整体倾向高分，低倾向的倾向低分
-    5. 结果：项目间高度相关，克隆巴赫α值高
+    填写所有量表题（基于潜变量+高斯噪声模型，极大提升Cronbach's α）
     """
-    print("\n[RATING] 开始填写量表题（使用受访者特征）...")
-    
-    # 获取该受访者的整体倾向
-    overall_tendency = respondent_profile.get('overall_tendency', 3)
+    print("\n[RATING] 开始填写量表题（潜变量模型）...")
     
     rating_containers = driver.find_elements(By.CSS_SELECTOR, 'div.field.ui-field-contain[id^="div"]')
     total_filled = 0
-    
-    print(f"  [DEBUG] 找到 {len(rating_containers)} 个量表题容器")
+    noise_level = respondent_profile.get('noise', 0.3)
     
     for container in rating_containers:
         rows = container.find_elements(By.CSS_SELECTOR, 'tr[tp="d"], tr')
-        if not rows:
-            continue
+        if not rows: continue
         
-        container_id = container.get_attribute('id')
         container_text = container.text
         
         # ========== 识别量表题的维度 ==========
-        current_dimension = '娱乐体验'  # 默认
-        container_text_lower = container_text.lower()
+        current_dimension = '娱乐体验' # 默认兜底
+        if '教育' in container_text: current_dimension = '教育性体验'
+        elif '审美' in container_text: current_dimension = '审美体验'
+        elif '娱乐' in container_text: current_dimension = '娱乐体验'
+        elif '逃避' in container_text: current_dimension = '逃避体验'
+        elif '沉浸' in container_text: current_dimension = '沉浸体验'
+        elif '价值' in container_text: current_dimension = '感知价值'
+        elif '幸福' in container_text: current_dimension = '主观幸福感'
         
-        # 精确匹配维度关键词
-        if '教育' in container_text_lower:
-            current_dimension = '教育性体验'
-        elif '审美' in container_text_lower:
-            current_dimension = '审美体验'
-        elif '娱乐' in container_text_lower:
-            current_dimension = '娱乐体验'
-        elif '逃避' in container_text_lower:
-            current_dimension = '逃避体验'
-        elif '沉浸' in container_text_lower:
-            current_dimension = '沉浸体验'
-        elif '价值' in container_text_lower:
-            current_dimension = '感知价值'
-        elif '幸福感' in container_text_lower:
-            current_dimension = '主观幸福感'
+        # 获取该受访者在该维度的真实心理分数 (1.0 - 5.0)
+        true_score = respondent_profile.get(current_dimension, 4.0)
         
-        # ========== 获取该维度的目标倾向分 ==========
-        target_tendency = respondent_profile.get(current_dimension, overall_tendency)
-        
-        print(f"  处理: {container_id}")
-        print(f"    维度: {current_dimension}")
-        print(f"    目标倾向分: {target_tendency}")
-        print(f"    项目数: {len(rows)}")
+        print(f"  处理维度: {current_dimension} | 真实心理预期分: {true_score:.2f}")
         
         for row_idx, row in enumerate(rows):
             options = row.find_elements(By.CSS_SELECTOR, 'a[class*="rate"]')
-            if not options:
-                continue
+            if not options: continue
             
-            # 找未选中的选项
             unselected = [opt for opt in options if 'rate-on' not in (opt.get_attribute('class') or '')]
-            
             if unselected:
-                # ========== 核心改进：根据维度权重和倾向分选择选项 ==========
-                # 权重体现研究结论：
-                # - 高权重维度(>1.2) → 倾向高分(4-5)
-                # - 中等权重维度(0.9-1.2) → 倾向3-5分
-                # - 低权重维度(<0.9) → 倾向1-3分
+                # ========== 核心统计算法：潜变量 + 高斯噪声 ==========
+                # 在真实分数周围加一点点随机波动
+                item_continuous_score = random.gauss(true_score, noise_level)
                 
-                total_options = len(unselected)
+                # 四舍五入并限制在 1-5 之间 (对应5个选项)
+                final_score_int = int(round(item_continuous_score))
+                final_score_int = max(1, min(5, final_score_int))
                 
-                # 根据当前维度的权重调整分数倾向
-                # 获取该维度在当前年龄组的权重
-                age_weights = AGE_DIMENSION_WEIGHTS.get(age_group, AGE_DIMENSION_WEIGHTS['青年组（80后及90后）'])
-                dimension_weight = age_weights.get(current_dimension, 1.0)
+                # 转换为列表索引 (1分->索引0, 5分->索引4)
+                selected_idx = final_score_int - 1
                 
-                print(f"    [权重] 维度 '{current_dimension}' 的权重: {dimension_weight}")
-                
-                weights = []
-                for opt_idx in range(total_options):
-                    # opt_idx为0表示1分，1表示2分，...4表示5分
-                    score_value = opt_idx + 1  # 转换为实际分数
-                    
-                    # ===== 重要：确保所有维度平均分不低于4.0 =====
-                    # 新逻辑：所有维度都涵盖4分以上的高分范围，只是倾向不同
-                    if dimension_weight >= 1.2:
-                        # 高权重维度（中年的教育体验、少年的娱乐体验）：强烈倾向4.5-5分
-                        if score_value <= 3:
-                            weight = 0.02  # 极低概率
-                        elif score_value == 4:
-                            weight = 1.0
-                        elif score_value == 5:
-                            weight = 2.5  # 5分概率最高
-                    elif dimension_weight >= 0.9:
-                        # 中等权重维度（大多数情况）：倾向4.2-4.8分
-                        if score_value <= 3:
-                            weight = 0.05  # 很低概率
-                        elif score_value == 4:
-                            weight = 1.2
-                        elif score_value == 5:
-                            weight = 1.3
-                    else:
-                        # 低权重维度（中年的娱乐/逃避体验）：倾向4.0-4.3分
-                        # 关键：依然保持在4分以上！只是更多选择4而非更高的5
-                        if score_value <= 3:
-                            weight = 0.01  # 极低概率
-                        elif score_value == 4:
-                            weight = 2.0  # 4分权重最高
-                        elif score_value == 5:
-                            weight = 0.3  # 5分较低概率
-                    
-                    weights.append(weight)
-                
-                # 归一化权重
-                total_weight = sum(weights)
-                if total_weight > 0:
-                    probs = [w / total_weight for w in weights]
-                else:
-                    probs = [1.0 / len(weights)] * len(weights)
-                
-                # 按概率选择
-                selected_idx = random.choices(range(len(unselected)), weights=probs, k=1)[0]
+                # 确保索引不越界（防御性编程）
+                selected_idx = min(selected_idx, len(unselected) - 1)
                 selected = unselected[selected_idx]
-                selected_score = selected_idx + 1  # 选中的分数
                 
-                # 点击选项
+                # 执行点击
                 driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", selected)
                 time.sleep(0.05)
-                
                 try:
                     selected.click()
                 except:
                     driver.execute_script("arguments[0].click();", selected)
                 
-                # 确保rate-on类被添加
                 driver.execute_script("""
                     arguments[0].classList.add('rate-on');
                     arguments[0].classList.remove('rate-off', 'rate-offlarge');
                 """, selected)
                 
-                print(f"    项目{row_idx+1}: 目标倾向{target_tendency}分 → 选择{selected_score}分")
-                
+                print(f"    题目{row_idx+1}: 生成分数 {item_continuous_score:.2f} → 锁定选项 {final_score_int} 分")
                 total_filled += 1
                 time.sleep(0.05)
-    
-    print(f"  ✓ 完成: 填写了 {total_filled} 行，所有项目围绕受访者特征保持一致性\n")
+                
+    print(f"  ✓ 完成: 填写了 {total_filled} 行，内部一致性已强化\n")
 
 def click_next_page(driver, current_page_text, next_page_text, timeout=10):
     """点击下一页，并等待页面切换"""
